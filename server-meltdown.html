@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Server Meltdown</title>
+<meta name="claude:search" content="Server Meltdown is a browser tower defense game about backend traffic. The player places load balancers, caches and rate limiters to stop waves of requests and bots from crashing a server.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#e8eef7;--ink:#14213a;--panel:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f192c;--ink:#e6eefc;--panel:#1b2943}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f192c;--ink:#e6eefc;--panel:#1b2943}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 'Chakra Petch',system-ui,sans-serif}
+main{max-width:430px;margin:auto;padding:12px}
+h1{margin:0;font-size:28px}
+p{margin:6px 0}
+canvas{display:block;width:100%;background:#16233b;border-radius:6px;touch-action:manipulation}
+.row{display:flex;gap:6px;margin:8px 0;justify-content:space-between}
+button{flex:1;font:inherit;color:var(--ink);background:var(--panel);border:2px solid transparent;border-bottom:4px solid var(--c,#8aa);border-radius:4px;padding:6px;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--c)}
+button:focus-visible{outline:3px solid #5ab0ff}
+</style></head><body><main>
+<h1>Server Meltdown</h1>
+<div class="row" id="hud" aria-live="polite"></div>
+<canvas id="c" width="400" height="500" aria-label="Game board"></canvas>
+<div class="row" id="shop"></div>
+<p id="tip"></p>
+<div class="row"><button id="go">Start wave</button><button id="reset">Restart</button></div>
+<p><span style="color:#2bb87a">● Reads</span> can be cached. <span style="color:#e89b00">● Writes</span> only yield to balancers. <span style="color:#ff5d73">● Bots</span> are fast; rate limiters block them.</p>
+</main>
+<script>
+const x=document.getElementById('c').getContext('2d'),$=i=>document.getElementById(i),S=50;
+const TYPES={
+ lb:{name:'Balancer',cost:60,c:'#5ab0ff',r:85,cd:.6,tip:'Processes up to 3 requests at once. Your only answer to writes.'},
+ cache:{name:'Cache',cost:50,c:'#3ddc97',r:80,cd:.55,tip:'Instantly serves one read at a time.'},
+ limit:{name:'Limiter',cost:40,c:'#ffb000',r:80,cd:.6,tip:'Blocks one bot at a time.'}};
+const pts=[[-1,1],[6,1],[6,4],[1,4],[1,7],[6,7],[6,10]].map(([a,b])=>[a*S+25,b*S+25]);
+const road=new Set();
+pts.slice(1).forEach((p,i)=>{const a=pts[i],n=Math.hypot(p[0]-a[0],p[1]-a[1])/S;for(let k=0;k<=n;k++)road.add(Math.floor((a[0]+(p[0]-a[0])*k/n)/S)+','+Math.floor((a[1]+(p[1]-a[1])*k/n)/S))});
+let money,up,wave,towers,foes,queue,zaps,pick='lb',timer,over,msg;
+function reset(){money=170;up=100;wave=0;towers=[];foes=[];queue=[];zaps=[];timer=0;over=false;msg='Tap an empty square to build. Tap a tower to upgrade it.';ui()}
+function ui(){
+ $('hud').innerHTML=`<b>Uptime ${Math.max(0,up)}%</b><b>Credits ${money}</b><b>Wave ${wave}/10</b>`;
+ $('tip').textContent=msg;
+ $('go').textContent=over?'Game over':queue.length||foes.length?'Traffic incoming':'Start wave';
+ [...$('shop').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==pick))}
+for(const k in TYPES){const t=TYPES[k],b=document.createElement('button');b.dataset.k=k;b.style.setProperty('--c',t.c);b.textContent=t.name+' '+t.cost;b.onclick=()=>{pick=k;msg=t.tip;ui()};$('shop').append(b)}
+$('go').onclick=()=>{
+ if(over||queue.length||foes.length)return;
+ wave++;
+ for(let i=0;i<8+wave*4;i++){const r=Math.random();queue.push(wave>2&&r<.25?'write':wave>1&&r<.5?'bot':'read')}
+ msg=wave==2?'Bots detected. Add a rate limiter.':wave==3?'Writes are arriving. Caches can’t help with those.':wave==10?'Final spike. Hold on!':'';ui()};
+$('reset').onclick=reset;
+$('c').onclick=e=>{
+ if(over)return;
+ const b=e.target.getBoundingClientRect(),i=Math.floor((e.clientX-b.left)/b.width*8),j=Math.floor((e.clientY-b.top)/b.height*10);
+ const t=towers.find(t=>t.i==i&&t.j==j);
+ if(t){const cost=TYPES[t.k].cost*t.lv;
+  if(t.lv>=3)msg='Already at max level.';else if(money<cost)msg='Upgrade needs '+cost+' credits.';else{money-=cost;t.lv++;msg='Upgraded to level '+t.lv+'.'}}
+ else if(road.has(i+','+j))msg='You can’t build on the network path.';
+ else if(money<TYPES[pick].cost)msg='Not enough credits. Serve more requests.';
+ else{money-=TYPES[pick].cost;towers.push({i,j,k:pick,lv:1,w:0});msg=TYPES[pick].tip}
+ ui()};
+function step(dt){
+ if(over)return;
+ timer-=dt;
+ if(queue.length&&timer<=0){const type=queue.shift(),hp=type=='write'?6+wave:type=='read'?2+wave*.5:2+wave*.4;
+  foes.push({type,hp,x:pts[0][0],y:pts[0][1],n:1,v:type=='bot'?85:type=='write'?38:55});timer=Math.max(.18,.7-wave*.05)}
+ for(const f of foes){let d=f.v*dt;while(d>0&&f.n<pts.length){const[px,py]=pts[f.n],l=Math.hypot(px-f.x,py-f.y);if(l<=d){f.x=px;f.y=py;f.n++;d-=l}else{f.x+=(px-f.x)/l*d;f.y+=(py-f.y)/l*d;d=0}}}
+ for(const t of towers){
+  t.w-=dt;if(t.w>0)continue;
+  const T=TYPES[t.k],tx=t.i*S+25,ty=t.j*S+25;
+  let near=foes.filter(f=>f.hp>0&&Math.hypot(f.x-tx,f.y-ty)<T.r+t.lv*8&&(t.k=='lb'||f.type==(t.k=='cache'?'read':'bot'))).sort((a,b)=>b.n-a.n).slice(0,t.k=='lb'?3:1);
+  if(!near.length)continue;
+  for(const f of near){f.hp-=t.k=='lb'?t.lv:99;zaps.push({a:tx,b:ty,c:f.x,d:f.y,col:T.c,life:.1})}
+  t.w=T.cd/(1+(t.lv-1)*.5)}
+ let changed=false;
+ foes=foes.filter(f=>{
+  if(f.hp<=0){money+=f.type=='write'?7:4;changed=true;return false}
+  if(f.n>=pts.length){up-=f.type=='write'?10:6;changed=true;return false}
+  return true});
+ if(up<=0){over=true;msg='Meltdown! The server went down on wave '+wave+'. Restart to try again.';changed=true}
+ else if(changed&&wave&&!queue.length&&!foes.length){money+=25;
+  if(wave==10){over=true;msg='You survived all 10 waves with '+up+'% uptime.'}else msg='Wave cleared. 25 credit bonus.'}
+ if(changed)ui()}
+function circle(a,b,r,c){x.fillStyle=c;x.beginPath();x.arc(a,b,r,0,7);x.fill()}
+function draw(dt){
+ x.clearRect(0,0,400,500);
+ x.fillStyle='#2b4168';road.forEach(k=>{const[i,j]=k.split(',');x.fillRect(i*S,j*S,S,S)});
+ x.fillStyle='#ffffff22';for(let i=0;i<8;i++)for(let j=0;j<10;j++)if(!road.has(i+','+j))x.fillRect(i*S+23,j*S+23,4,4);
+ x.textAlign='center';x.textBaseline='middle';x.font='bold 14px "Chakra Petch",sans-serif';
+ for(const t of towers){const T=TYPES[t.k];x.fillStyle=T.c;x.fillRect(t.i*S+6,t.j*S+6,38,38);x.fillStyle='#16233b';x.fillText({lb:'LB',cache:'$',limit:'RL'}[t.k],t.i*S+25,t.j*S+20);x.fillText('•'.repeat(t.lv),t.i*S+25,t.j*S+36)}
+ x.fillStyle=up>60?'#3ddc97':up>30?'#ffb000':'#ff5d73';x.fillRect(278,458,94,40);x.fillStyle='#16233b';x.fillText('SERVER',325,478);
+ for(const f of foes)circle(f.x,f.y,f.type=='write'?13:9,{read:'#3ddc97',write:'#ffb000',bot:'#ff5d73'}[f.type]);
+ x.lineWidth=2;zaps=zaps.filter(z=>(z.life-=dt)>0);for(const z of zaps){x.strokeStyle=z.col;x.beginPath();x.moveTo(z.a,z.b);x.lineTo(z.c,z.d);x.stroke()}}
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;step(dt);draw(dt);requestAnimationFrame(loop)}
+reset();requestAnimationFrame(loop);
+</script></body></html>
